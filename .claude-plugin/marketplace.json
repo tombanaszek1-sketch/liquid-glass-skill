@@ -1,0 +1,21 @@
+{
+  "name": "liquid-glass",
+  "owner": {
+    "name": "tombanaszek1-sketch"
+  },
+  "metadata": {
+    "description": "Real refracting Liquid Glass for websites, as an agent skill",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "liquid-glass",
+      "description": "Turns any HTML element into thick glass that bends the backdrop, splits colour and magnifies like a lens. WebGL2 renderer, SVG variant for fixed bars, ray-traced 3D glass.",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/liquid-glass"
+      ]
+    }
+  ]
+}
