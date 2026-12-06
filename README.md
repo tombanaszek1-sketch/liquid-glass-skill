@@ -38,11 +38,11 @@ Ray-traced 3D glass. On the left, a CSS-blur disc. On the right, a sphere with r
 /plugin install liquid-glass@liquid-glass
 ```
 
-Or copy `skills/liquid-glass` into `~/.claude/skills/` (all projects) or `.claude/skills/` (one project).
+Or download [`liquid-glass.zip`](https://github.com/tombanaszek1-sketch/liquid-glass-skill/releases/latest/download/liquid-glass.zip) and unpack it into `~/.claude/skills/` (all projects) or `.claude/skills/` (one project).
 
 ### Claude apps
 
-Zip the `skills/liquid-glass` folder and upload it as a custom skill in the app's settings.
+Download [`liquid-glass.zip`](https://github.com/tombanaszek1-sketch/liquid-glass-skill/releases/latest/download/liquid-glass.zip) and upload it as a custom skill in the app's settings.
 
 ### Other agents (Codex, Cursor, Gemini CLI, Copilot and others)
 
