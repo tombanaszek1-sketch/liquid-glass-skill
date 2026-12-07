@@ -11,7 +11,7 @@ Markup for every component the renderer supports. Each snippet lives inside a `d
 6. Split compare with divider
 7. Tiles: gallery of frames
 8. 3D blob over the UI
-9. Ray-traced solid
+9. Ray-traced solid, 9b. Thick glass inside a stage
 10. SVG glass for fixed elements
 11. JS API
 
@@ -150,6 +150,22 @@ The blob inverts what lies behind it, wobbles, has a rainbow rim, drifts around 
 
 Drag to rotate. Change `solid.shape` (0 sphere, 1 pill, 2 blob) at runtime for a shape picker.
 
+## 9b. Thick glass inside a stage
+
+A piece of glass you look through, drawn by the stage shader on top of panels and lenses. Shape from the element's box and `border-radius`, like every other glass.
+
+```html
+<section data-glass-stage data-src="/img/poster.jpg">
+  <div class="chip" data-glass="thick" data-tilt="24" aria-hidden="true"></div>              <!-- border-radius: 999px -->
+  <div class="badge" data-glass="thick" data-mag="1.15" data-ripple="off"></div>               <!-- calmer: less magnification, no ripple -->
+  <div class="hero-pill" data-glass="thick" data-rx="18" data-ry="-12"></div>                  <!-- fixed tilt -->
+</section>
+```
+
+Leave `data-refract` (thickness) and `data-bezel` (rim) out to get the tuned defaults; they scale with the element. Behind it put something with detail: text, lines, a dot grid or a photo. The interior magnifies, the rim shows a mirrored band and bright lines fan into rainbows; over a flat colour none of that is visible.
+
+Scripted motion: set `el.dataset.rx` / `el.dataset.ry` every frame (degrees) for an auto tilt, and `stage.tap(el, clientX, clientY)` for a ripple without a press. Do not put CSS 3D transforms on the element itself.
+
 ## 10. SVG glass for fixed elements
 
 ```html
@@ -180,5 +196,6 @@ stages[0].params.refract = 2.4;   // global multipliers: refract, bezel, disp, f
 stages[0].kind = KIND.pool;       // switch backdrop
 stages[0].mode = 'split';         // glass | split | blur
 stages[0].onTick = (t) => { … };  // per-frame hook (seconds), e.g. drive an auto demo
+stages[0].tap(el, x, y);          // ripple a data-glass="thick" element from a client point
 solids[0].shape = 2;              // morph into the blob
 ```

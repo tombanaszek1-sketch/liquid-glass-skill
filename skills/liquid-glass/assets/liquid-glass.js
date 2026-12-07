@@ -10,10 +10,11 @@
 // Every [data-glass] element is drawn by a shader that refracts the stage backdrop: SDF of the
 // element's rounded rect (radius from CSS), backdrop pulled outward along a smooth normal (thick
 // convex lens), per-channel dispersion, soft rim light. Lenses refract inward like a magnifier and
-// also see panels and [data-fill] shapes (slider tracks, toggle tracks). See SKILL.md.
+// also see panels and [data-fill] shapes (slider tracks, toggle tracks). data-glass="thick" is ray
+// traced through a real slab (magnifies, mirrors at the rim, tilts in 3D, ripples). See SKILL.md.
 
 const DPR_CAP = 1.75;
-const MAX_P = 24, MAX_F = 16, MAX_L = 12;
+const MAX_P = 24, MAX_F = 16, MAX_L = 12, MAX_K = 6;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // backdrop kinds, usable by name in data-backdrop / data-tile
@@ -237,6 +238,8 @@ uniform float uSplit; uniform float uTime;
 uniform vec4 uBlob; // 3D blob: centre xy, radius (0 = off)
 uniform vec4 uG;   // refract scale, dispersion, rim light, frost add
 uniform vec4 uG2;  // bezel scale, blur lod, tint scale, shadow
+// thick glass: rect, (depth, bezel, mag, radius), tint, (tilt x, tilt y, tap x, tap y), (tap age, tap strength)
+uniform int uNK; uniform vec4 uKR[${MAX_K}]; uniform vec4 uKP[${MAX_K}]; uniform vec4 uKT[${MAX_K}]; uniform vec4 uKQ[${MAX_K}]; uniform vec4 uKA[${MAX_K}];
 
 float sdRR(vec2 p, vec4 R, float r){ vec2 q = abs(p - R.xy) - R.zw + r; return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r; }
 vec2 gradRR(vec2 p, vec4 R, float r){
@@ -361,6 +364,80 @@ vec3 lensGlass(int i, vec2 px){
   return c + rimLight(gradRR(px, R, P.w), d, k) + spec * uG.z;
 }
 
+// Thick glass: a real slab per pixel. View ray -> curved top face (quarter-round rim) -> flat
+// bottom face -> backdrop plane below. The rim bends rays inward, so the image grows toward the
+// edge and flips in a mirrored band; per-channel IOR fans bright lines into rainbows. Tilt
+// rotates the slab in 3D (perspective), a tap sends a ring of waves and wobbles the outline.
+mat3 tiltM(vec2 a){
+  float cx = cos(a.x), sx = sin(a.x), cy = cos(a.y), sy = sin(a.y);
+  return mat3(cy, 0., -sy, 0., 1., 0., sy, 0., cy) * mat3(1., 0., 0., 0., cx, sx, 0., -sx, cx);
+}
+// jelly outline after a tap: decaying lobes around the rim
+float wobble(int i, vec2 p){
+  vec4 A = uKA[i];
+  if (A.y <= 0.) return 0.;
+  float th = atan(p.y, p.x);
+  return A.y * exp(-A.x * 1.6) * min(uKR[i].z, uKR[i].w) * .09 * (sin(3. * th + A.x * 11.) + .6 * sin(5. * th - A.x * 8. + 1.3));
+}
+// ray from a per-element eye through the pixel, hit point on the tilted glass plane (local px)
+float thickHit(int i, vec2 px, out vec2 p, out mat3 M, out vec3 d){
+  vec4 R = uKR[i];
+  float D = 5. * max(R.z, R.w);
+  M = tiltM(uKQ[i].xy);
+  mat3 Mt = transpose(M);
+  vec3 o = Mt * vec3(0., 0., D);
+  d = Mt * normalize(vec3(px - R.xy, -D));
+  p = o.xy + d.xy * (-o.z / d.z);
+  return sdRR(p, vec4(0., 0., R.zw), uKP[i].w) - wobble(i, p);
+}
+// what the outer face reflects: blurred surroundings + two soft boxes (top left strong)
+vec3 envAt(vec3 rw, vec2 px){
+  vec3 c = bgL(px + rw.xy * 60. * uDpr, uG2.y + 1.) * .8;
+  c += vec3(1.) * pow(max(dot(rw, normalize(vec3(-.5, .62, .6))), 0.), 24.) * 1.1;
+  c += vec3(.9) * pow(max(dot(rw, normalize(vec3(.55, -.5, .67))), 0.), 40.) * .5;
+  return c;
+}
+vec3 thickGlass(int i, vec2 px, vec2 p, mat3 M, vec3 d, float sd){
+  vec4 R = uKR[i], P = uKP[i], T = uKT[i], Q = uKQ[i], A = uKA[i];
+  float hmin = min(R.z, R.w);
+  if (px.x < uSplit) return cssBlur(blurBg(px, uG2.y), T, max(-sd, 0.), px, R);
+  vec2 n;
+  float fd = max(field(p, vec4(0., 0., R.zw), P.w, n) + wobble(i, p), 0.);
+  float bez = max(min(P.y * uG2.x, hmin), 1.);
+  float k = 1. - clamp(fd / bez, 0., 1.);
+  // surface slope: quarter round, vertical at the very edge
+  vec2 g = n * .85 * k / sqrt(max(1. - k * k, .015));
+  if (A.y > 0.) {   // tap: a wave packet runs out from the tap point and fades
+    vec2 v = p - Q.zw; float r = length(v) + 1e-3;
+    float w = (r - A.x * hmin * 1.1) / (hmin * 1.05);
+    g += v / r * A.y * exp(-A.x * 1.) * .75 * cos(w * 4.5) * exp(-w * w);
+  }
+  vec3 N = normalize(vec3(g, 1.));
+  // magnified centre, easing back to 1:1 toward the rim so the glass still shows what lies near its outline
+  float u = 1. - clamp(fd / hmin, 0., 1.);
+  vec2 base = p * mix(1. / P.z, 1., u * u);
+  float depth = P.x * uG.x / 1.8, gap = depth * .5;
+  vec3 c; float tir = 0.;
+  for (int ch = 0; ch < 3; ch++) {
+    float ior = 1.5 + (float(ch) - 1.) * uG.y * .12;
+    vec3 r1 = refract(d, N, 1. / ior);
+    vec3 pe = vec3(base + r1.xy * depth / max(-r1.z, .05), -depth);
+    vec3 r2 = refract(r1, vec3(0., 0., 1.), ior);
+    if (dot(r2, r2) < .01) { r2 = normalize(vec3(r1.xy * .3, -1.)); tir += 1. / 3.; }   // total internal reflection
+    vec3 pw = M * pe, rw = M * r2;
+    vec2 s = R.xy + pw.xy + rw.xy * ((-depth - gap - pw.z) / min(rw.z, -.05));
+    c[ch] = sceneAt(s)[ch];
+  }
+  c *= 1. - .18 * k - .25 * tir;
+  c = mix(c, T.rgb, T.a * uG2.z);
+  float F = .04 + .96 * pow(1. - clamp(dot(-d, N), 0., 1.), 5.);
+  // glancing angles mirror the surroundings: a silver rim on light backdrops, dark on dark ones
+  c = mix(c, envAt(M * reflect(d, N), px), max(F, pow(k, 3.) * .45) * uG.z);
+  // thin iridescent seam on the outer edge
+  vec3 iri = .5 + .5 * cos(6.2832 * (atan(n.y, n.x) / 6.2832 * 1.5 + vec3(0., .33, .67)));
+  return c + iri * exp(-fd / (1.6 * uDpr)) * uG.y * 2.;
+}
+
 // Bonus: ray-traced glass ball. A sphere seen head-on inverts what is behind it; the
 // wobble, Fresnel and dispersion make it read as a liquid blob.
 vec3 blobGlass(vec2 px, vec2 bq, float rr, float rl){
@@ -395,6 +472,17 @@ void main(){
   }
   c *= 1. - ls * uG2.w * .8;
   if (top >= 0) c = mix(c, lensGlass(top, px), clamp(.5 - tsd, 0., 1.));
+  int kt = -1; float ksd = 1e9, ks = 0.; vec2 kp; mat3 kM; vec3 kd;
+  for (int i = 0; i < ${MAX_K}; i++) {
+    if (i >= uNK) break;
+    vec2 p; mat3 M; vec3 d;
+    float sd = thickHit(i, px, p, M, d);
+    vec2 sp2; mat3 sM; vec3 sdv;   // shadow follows the tilted outline
+    ks = max(ks, 1. - smoothstep(-6. * uDpr, 24. * uDpr, thickHit(i, px + vec2(0., 12. * uDpr), sp2, sM, sdv)));
+    if (sd < 1.) { kt = i; ksd = sd; kp = p; kM = M; kd = d; }
+  }
+  c *= 1. - ks * uG2.w;
+  if (kt >= 0) c = mix(c, thickGlass(kt, px, kp, kM, kd, ksd), clamp(.5 - ksd, 0., 1.));
   if (uBlob.z > 0.) {
     vec2 bq = px - uBlob.xy;
     float ang = atan(bq.y, bq.x);
@@ -723,6 +811,17 @@ class GlassStage {
     if (this.divider) bindDivider(this);
     this.blob = el.querySelector('[data-blob]');
     if (this.blob) this.initBlob();
+    // thick glass: pointer drives data-tilt, a press sends a ripple
+    this.thick = new WeakMap();
+    this.now = 0;
+    el.addEventListener('pointermove', (e) => { this.pointer = [e.clientX, e.clientY]; });
+    el.addEventListener('pointerleave', () => { this.pointer = null; });
+    el.addEventListener('pointerdown', (e) => {
+      for (const g of el.querySelectorAll('[data-glass="thick"]:not([data-ripple="off"])')) {
+        const r = g.getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) this.tap(g, e.clientX, e.clientY);
+      }
+    });
     watchContext(this);
     this.setupGL();
   }
@@ -825,9 +924,40 @@ class GlassStage {
     layoutDivider(this);
   }
 
-  collect() {
+  stateOf(el) {
+    let s = this.thick.get(el);
+    if (!s) { s = { rx: 0, ry: 0, vx: 0, vy: 0, tap: -1e9, tx: 0, ty: 0 }; this.thick.set(el, s); }
+    return s;
+  }
+
+  // Ripple a thick glass element from a point (client px), as a press does.
+  tap(el, x, y) {
+    if (reduced) return;
+    const r = el.getBoundingClientRect(), s = this.stateOf(el), d = this.dpr || 1;
+    Object.assign(s, { tap: this.now, tx: (x - r.left - r.width / 2) * d, ty: (r.top + r.height / 2 - y) * d });
+  }
+
+  // tilt of a thick element: data-rx / data-ry (deg) set it, data-tilt (max deg) follows the
+  // pointer; a spring with a little overshoot moves it there
+  tiltOf(el, r, dt) {
+    const s = this.stateOf(el), ds = el.dataset, rad = Math.PI / 180, max = (+ds.tilt || 0) * rad;
+    let gx = (+ds.rx || 0) * rad, gy = (+ds.ry || 0) * rad;
+    if (max && this.pointer) {
+      const dx = (this.pointer[0] - r.left - r.width / 2) / (r.width / 2), dy = (this.pointer[1] - r.top - r.height / 2) / (r.height / 2);
+      const c = (v) => Math.max(-1, Math.min(1, v));
+      if (Math.abs(dx) < 1.6 && Math.abs(dy) < 1.6) { gx += c(dy) * max; gy += c(dx) * max; }   // the side under the pointer dips
+    }
+    if (reduced || !dt) { s.rx = gx; s.ry = gy; return s; }
+    s.vx += ((gx - s.rx) * 170 - s.vx * 13) * dt; s.rx += s.vx * dt;
+    s.vy += ((gy - s.ry) * 170 - s.vy * 13) * dt; s.ry += s.vy * dt;
+    return s;
+  }
+
+  collect(t = this.now) {
     const cr = this.canvas.getBoundingClientRect(), d = this.dpr;
-    const P = { R: [], P: [], T: [] }, L = { R: [], P: [], T: [] }, F = { R: [], C: [] };
+    const dt = Math.min(Math.max(t - (this.lastT ?? t), 0), .05);
+    this.lastT = t;
+    const P = { R: [], P: [], T: [] }, L = { R: [], P: [], T: [] }, F = { R: [], C: [] }, K = { R: [], P: [], T: [], Q: [], A: [] };
     for (const el of this.el.querySelectorAll('[data-glass],[data-fill]')) {
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height || r.bottom < cr.top || r.top > cr.bottom || r.right < cr.left || r.left > cr.right) continue;
@@ -841,6 +971,16 @@ class GlassStage {
       let rad = this.radii.get(el);
       if (rad === undefined) { rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0; this.radii.set(el, rad); }
       rad = Math.min(rad * k, box[2], box[3]);
+      if (ds.glass === 'thick') {
+        if (K.R.length >= MAX_K * 4) continue;
+        const s = this.tiltOf(el, r, dt), hmin = Math.min(box[2], box[3]), age = t - s.tap;
+        K.R.push(...box);
+        K.P.push(ds.refract ? +ds.refract * k : hmin * .5, ds.bezel ? +ds.bezel * k : hmin * .28, +ds.mag || 1.35, rad);
+        K.T.push(...rgba(ds.tint));
+        K.Q.push(s.rx, s.ry, s.tx, s.ty);
+        K.A.push(age, age < 4 ? 1 : 0, 0, 0);
+        continue;
+      }
       const lens = ds.glass === 'lens';
       const dst = lens ? L : P;
       if (dst.R.length >= (lens ? MAX_L : MAX_P) * 4) continue;
@@ -848,7 +988,7 @@ class GlassStage {
       dst.P.push((+ds.refract || 16) * k, (+ds.bezel || 16) * k, lens ? (+ds.mag || 1) : (+ds.frost || 0), rad);
       dst.T.push(...rgba(ds.tint));
     }
-    return { P, L, F };
+    return { P, L, F, K };
   }
 
   // [data-tile] frames: each one paints its own backdrop kind (value of the attribute)
@@ -925,8 +1065,10 @@ class GlassStage {
     gl.uniform1i(u.uBg, 0);
     gl.uniform2f(u.uRes, this.w, this.h);
     gl.uniform1f(u.uDpr, this.dpr);
-    const g = this.collect();
+    this.now = t;
+    const g = this.collect(t);
     const set = (loc, arr) => { if (arr.length && loc) gl.uniform4fv(loc, arr); };
+    gl.uniform1i(u.uNK, g.K.R.length / 4); set(u.uKR, g.K.R); set(u.uKP, g.K.P); set(u.uKT, g.K.T); set(u.uKQ, g.K.Q); set(u.uKA, g.K.A);
     gl.uniform1i(u.uNP, g.P.R.length / 4); set(u.uPR, g.P.R); set(u.uPP, g.P.P); set(u.uPT, g.P.T);
     gl.uniform1i(u.uNL, g.L.R.length / 4); set(u.uLR, g.L.R); set(u.uLP, g.L.P); set(u.uLT, g.L.T);
     gl.uniform1i(u.uNF, g.F.R.length / 4); set(u.uFR, g.F.R); set(u.uFC, g.F.C);

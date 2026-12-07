@@ -29,6 +29,17 @@ Left of the line is the standard CSS frosted look. Right of the line is the same
 
 Ray-traced 3D glass. On the left, a CSS-blur disc. On the right, a sphere with refraction, dispersion and total internal reflection.
 
+### Thick glass: four tests
+
+![Four rows: text, a bright line, a tilted pill and a tapped pill, each shown with CSS blur, panel glass and thick glass](docs/images/compare-thick.jpg)
+
+`data-glass="thick"` traces each pixel's ray through a real slab of glass: in through a curved top face, out through a flat bottom face, one index of refraction per colour channel. Top to bottom:
+
+1. **Text.** Blur smears it. Thick glass magnifies it and mirrors it at the rim.
+2. **A bright line.** Blur dims it. Thick glass moves it toward the rim and fans it into a rainbow.
+3. **Tilt.** The pill leans toward the pointer in real 3D, and what you see through it shifts.
+4. **Tap.** A ring of waves runs out from the tap and the outline wobbles like jelly, then settles.
+
 ## Install
 
 ### Claude Code
@@ -83,6 +94,7 @@ The renderer turns any element with a `data-glass` attribute into glass. The sha
 - Sliders and toggles whose thumbs magnify the track
 - A split view (blur left, glass right) for showing the difference
 - SVG glass for bars fixed above the whole page. It refracts the real HTML underneath, text included
+- Thick glass objects that magnify, mirror at the rim, tilt toward the pointer and ripple when tapped
 - Ray-traced 3D glass: sphere, pill or morphing blob
 - Twelve animated backdrops, or your own photo, video or canvas
 
@@ -105,7 +117,7 @@ The WebGL glass works in every browser with WebGL2: current Chrome, Edge, Firefo
 ## Limits
 
 - WebGL glass refracts its backdrop, other glass and flat `data-fill` shapes, but not the HTML text on top of it. Text stays sharp, which is usually what you want. For glass over arbitrary HTML, the skill uses the SVG variant.
-- Each stage handles up to 24 panels, 12 lenses, 16 fills and 8 tiles. Browsers allow about 16 WebGL contexts per page, so one stage per screen-sized section works best.
+- Each stage handles up to 24 panels, 12 lenses, 16 fills, 8 tiles and 6 thick glass objects. Browsers allow about 16 WebGL contexts per page, so one stage per screen-sized section works best.
 - Photos from another domain need CORS headers.
 
 ## License
